@@ -71,6 +71,12 @@ assert.equal(pages[0].path, 'pages/anti-theft/anti-theft');
 const page = read(pages[0].path + '.vue');
 assert.match(page, /from '@\/common\/app-mixin\.js'/);
 assert.doesNotMatch(page, /auth-check/);
+// 电流曲线必须走 App 可用的旧版 CanvasContext，不能用小程序 2d node 的 getContext
+assert.match(page, /uni\.createCanvasContext\('antiTheftChart'/);
+assert.doesNotMatch(page, /type="2d"|canvas\.getContext\(/);
+// 页面隐藏/卸载时停止采集不能弹导出框；手动停止才允许弹
+assert.match(page, /stopClampRecording\(showExportPrompt = true\)/);
+assert.match(page, /stopAllTimers\(\)\s*\{[^}]*stopClampRecording\(false\)/);
 assert.match(read('main.js'), /new BluetoothManager\('antiTheft'\)/);
 assert.match(read('main.js'), /uni\.\$antiTheftBM = antiTheftBM/);
 for (const f of [

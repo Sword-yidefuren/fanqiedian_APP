@@ -241,7 +241,7 @@
           <view class="clamp-chart-wrapper">
             <view class="clamp-y-title">电流(A)</view>
             <view class="clamp-canvas-area">
-              <canvas type="2d" id="antiTheftChart" class="clamp-chart-canvas" disable-scroll="true"></canvas>
+              <canvas canvas-id="antiTheftChart" id="antiTheftChart" class="clamp-chart-canvas" disable-scroll="true"></canvas>
             </view>
           </view>
         </view>
@@ -616,9 +616,11 @@ export default {
         // 位置基准仍按旧滚动偏移计算 → 文本脱离输入框、飘到页面底部压住 Tab 栏。
         this._resetMainScroll();
         if (val === 'clamp') { 
-          // 切换回此时清除一下缓存 Node，以便触发重新查询
+          // 切回时清掉画布上下文与尺寸缓存，重新测量后绘制
           this.canvasNode = null;
           this.clampCtx = null;
+          this._canvasLogicalW = 0;
+          this._canvasLogicalH = 0;
           // ★ 钳表页现在多了一层 .clamp-fixed / .clamp-scroll 的 flex 布局，
           // 尺寸缓存必须失效并留足布局时间，否则会套用上一次的 width/height 画出空白图
           this._cachedWidth = null;
@@ -629,17 +631,11 @@ export default {
           // 切离清除定时器即可
           if (this._clampDrawTimer) { clearTimeout(this._clampDrawTimer); this._clampDrawTimer = null; }
           if (this._clampRenderTimer) { clearTimeout(this._clampRenderTimer); this._clampRenderTimer = null; }
-          // ★ canvas 现为 display:none 常驻（不销毁）。切离时主动清空画布并把物理尺寸归零，
-          //   强制原生层释放，双保险防止残留悬浮盖住删除按钮。
-          if (this.canvasNode && this.clampCtx) {
-            try {
-              this.clampCtx.clearRect(0, 0, this.canvasNode.width, this.canvasNode.height);
-              this.canvasNode.width = 0;
-              this.canvasNode.height = 0;
-            } catch (e) {}
-          }
+          // 画布是 display:none 常驻；切离时清掉上下文与尺寸缓存，返回时重新测量重画
           this.canvasNode = null;
           this.clampCtx = null;
+          this._canvasLogicalW = 0;
+          this._canvasLogicalH = 0;
           this._chartRetryCount = 0;
           // ★ 中止残留的抄读状态机（全量/单表抄读未完成就切走时），
           //   否则 0x52/0x53 回包仍走 clamp 分支、60s 超时定时器继续跑，
@@ -655,7 +651,7 @@ export default {
           this.stopListen();
         }
         // ★ 外层 main-content 与 clamp-page 改为 :style 控制 display（内联 display:none 覆盖 class 的 flex）。
-        //   canvas（type="2d" 原生组件）不再随 v-if 销毁，只做 display:none 隐藏，
+        //   canvas（原生组件）不再随 v-if 销毁，只做 display:none 隐藏，
         //   从根上消灭「画图后原生层残留悬浮、盖住删除按钮」的问题。
         //   （v-show 会因 .clamp-page{display:flex} 覆盖 hidden 而失效 → 串页，故改用内联 :style）
       }, 
@@ -664,7 +660,7 @@ export default {
   },
   onHide() { this.stopAllTimers(); },
   onUnload() {
-    this.stopClampRecording(); this.stopAllTimers();
+    this.stopAllTimers();
     if (this._globalBleHandler) uni.$off('GLOBAL_BLE_DATA_RECEIVED', this._globalBleHandler);
     if (this._connStateHandler && this.$bluetoothManager) this.$bluetoothManager.off('connectionStateChange', this._connStateHandler);
     if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = null; }
@@ -681,7 +677,7 @@ export default {
     startRssiTimer() { if(!this.bleRssiTimer)this.bleRssiTimer=setInterval(()=>this.updateRSSI(),3000); },
     stopRssiTimer() { if(this.bleRssiTimer){clearInterval(this.bleRssiTimer);this.bleRssiTimer=null;} },
     async updateRSSI() { const bm=this.$bluetoothManager; if(!bm||!bm.getConnectionStatus().isConnected)return; try{const r=await uni.getBLEDeviceRSSI({deviceId:bm.getConnectionStatus().connectedDevice});this.bleRSSI=r.RSSI+'dBm';}catch(e){} },
-    stopAllTimers() { this.stopRssiTimer();this.stopFullScan();this.stopClampRecording();this.stopClampRssiTimer();this._clampMeterReading=false;this._clampMeterPending53=null;if(this._clampReadTimeout){clearTimeout(this._clampReadTimeout);this._clampReadTimeout=null;}if(this._listenTimer){clearInterval(this._listenTimer);this._listenTimer=null;}if(this._pending53Timer){clearTimeout(this._pending53Timer);this._pending53Timer=null;}if(this._retryTimer){clearTimeout(this._retryTimer);this._retryTimer=null;}if(this._clampDrawTimer){clearTimeout(this._clampDrawTimer);this._clampDrawTimer=null;}if(this._clampRenderTimer){clearTimeout(this._clampRenderTimer);this._clampRenderTimer=null;}if(this._ledTimer){clearTimeout(this._ledTimer);this._ledTimer=null;}if(this._batteryTimer){clearTimeout(this._batteryTimer);this._batteryTimer=null;} },
+    stopAllTimers() { this.stopRssiTimer();this.stopFullScan();this.stopClampRecording(false);this.stopClampRssiTimer();this._clampMeterReading=false;this._clampMeterPending53=null;if(this._clampReadTimeout){clearTimeout(this._clampReadTimeout);this._clampReadTimeout=null;}if(this._listenTimer){clearInterval(this._listenTimer);this._listenTimer=null;}if(this._pending53Timer){clearTimeout(this._pending53Timer);this._pending53Timer=null;}if(this._retryTimer){clearTimeout(this._retryTimer);this._retryTimer=null;}if(this._clampDrawTimer){clearTimeout(this._clampDrawTimer);this._clampDrawTimer=null;}if(this._clampRenderTimer){clearTimeout(this._clampRenderTimer);this._clampRenderTimer=null;}if(this._ledTimer){clearTimeout(this._ledTimer);this._ledTimer=null;}if(this._batteryTimer){clearTimeout(this._batteryTimer);this._batteryTimer=null;} },
     async _sendCmd(bytes) { const bm=this.$bluetoothManager;if(!bm||!bm.getConnectionStatus().isConnected)return;const did=bm.getConnectionStatus().connectedDevice;if(!did)return;this._lastSentFrame=bytes;try{const hs=Array.from(bytes).map(b=>b.toString(16).padStart(2,'0').toUpperCase()).join(' ');await bm.sendCommandToDevice(did,hs,{silent:true});}catch(e){console.error(e);} },
     // ⚠️ 0xFB（蓝牙重命名结果）的转发已由公共蓝牙面板 ble-connect-panel.vue 内部完成，
     //    本页不再持有 $refs.bleSettings，故这里不再分支处理 0xFB
@@ -1062,19 +1058,20 @@ export default {
     },
 
     // 停止采集: 清定时器→弹窗导出选项
-    stopClampRecording() {
+    // showExportPrompt=false 用于页面隐藏/卸载等清理，只停计时器不弹框；
+    // 否则系统文件选择器打开时 App 会进后台 → onHide → 再次弹导出框，形成循环。
+    stopClampRecording(showExportPrompt = true) {
       this.clampRecording = false;
       if (this.clampTimer) { clearInterval(this.clampTimer); this.clampTimer = null; }
       this.stopClampRssiTimer();
-      if (this.clampDataPoints.length > 0) {
+      if (showExportPrompt && this.clampDataPoints.length > 0) {
         uni.showModal({
           title: '数据导出',
-          content: '共采集 ' + this.clampDataPoints.length + ' 个数据点，是否保存或分享？',
-          confirmText: '保存并分享',
-          cancelText: '仅保存本地',
+          content: '共采集 ' + this.clampDataPoints.length + ' 个数据点，是否导出？',
+          confirmText: '导出',
+          cancelText: '取消',
           success: (res) => {
             if (res.confirm) this.exportClampData(true);
-            else if (res.cancel) this.saveClampToLocal();
           }
         });
       }
@@ -1117,7 +1114,7 @@ export default {
         await this._sendCmd(frame);
       } catch (err) {
         console.error('[Clamp] 发送读电流失败', err);
-        this.stopClampRecording();
+        this.stopClampRecording(false);
         uni.showToast({ title: '发送失败，已停止采集', icon: 'none' });
       }
     },
@@ -1207,7 +1204,7 @@ export default {
 
     // ── Canvas 初始化 ──
     initCanvas() {
-      // type="2d" 需要推迟到通过 SelectorQuery 获取 Node 后进行
+      // 首次进入或切回钳表 Tab 时触发一次绘制
       this.drawChart();
     },
 
@@ -1252,53 +1249,47 @@ export default {
         xLabels.push(((i / 4) * totalSpanSec) + 's');
       }
 
-      if (this.canvasNode && this.clampCtx) {
-        if (this._clampRenderTimer) clearTimeout(this._clampRenderTimer);
-        this._clampRenderTimer = setTimeout(() => {
-          this._clampRenderTimer = null;
-          // ★ 0ms 延时期间用户可能已切走 Tab，canvasNode/clampCtx 已被置空 → 直接放弃这一帧
-          if (this.activeTab !== 'clamp' || !this.canvasNode || !this.clampCtx) return;
-          // 注意：额外传入了 parsedMeterPts
-          this._doDraw(this._canvasLogicalW, this._canvasLogicalH, parsedPts, xLabels, totalSpanSec, parsedMeterPts);
-        }, 0);
+      // 取消尚未执行的旧渲染，避免定时器叠加
+      if (this._clampRenderTimer) { clearTimeout(this._clampRenderTimer); this._clampRenderTimer = null; }
+      // 延迟一拍，等 v-show 切换后的布局完成
+      this._clampRenderTimer = setTimeout(() => {
+        this._clampRenderTimer = null;
+        this._renderChart(parsedPts, xLabels, totalSpanSec, parsedMeterPts);
+      }, 0);
+    },
+
+    // App 端不支持小程序 canvas 2D 节点的 node.getContext()，改用旧版 CanvasContext：
+    // 画布尺寸用 SelectorQuery 只取 size，实际绘制在 _doDraw 末尾 ctx.draw() 提交。
+    _renderChart(parsedPts, xLabels, totalSpanSec, parsedMeterPts) {
+      if (this.activeTab !== 'clamp') return;
+      if (this._canvasLogicalW > 0 && this._canvasLogicalH > 0) {
+        this._paintChart(parsedPts, xLabels, totalSpanSec, parsedMeterPts);
         return;
       }
-
-        const query = uni.createSelectorQuery().in(this);
-      query.select('#antiTheftChart').fields({ node: true, size: true }).exec(res => {
-        // ★ SelectorQuery 是异步的：回调可能在切走 Tab 之后才返回。
-        // canvas 现为 v-show 常驻（不销毁），但切走后仍要拦一道，避免在隐藏态绘制。
+      const query = uni.createSelectorQuery().in(this);
+      query.select('#antiTheftChart').fields({ size: true }).exec((res) => {
         if (this.activeTab !== 'clamp') { this._chartRetryCount = 0; return; }
-        if (!res || !res[0] || !res[0].node) {
+        const rect = res && res[0];
+        if (!rect || !rect.width || !rect.height) {
           if (typeof this._chartRetryCount !== 'number') this._chartRetryCount = 0;
-          if (++this._chartRetryCount > 5) {
-            this._chartRetryCount = 0;
-            return;
-          }
-          this._clampDrawTimer = setTimeout(() => this.drawChart(rawPts), 100);
+          if (++this._chartRetryCount > 5) { this._chartRetryCount = 0; return; }
+          this._clampDrawTimer = setTimeout(() => {
+            this._clampDrawTimer = null;
+            this.drawChart();
+          }, 100);
           return;
         }
-
         this._chartRetryCount = 0;
-        const canvas = res[0].node;
-        const ctx = canvas.getContext('2d');
-        const sys = uni.getSystemInfoSync();
-        const dpr = sys.pixelRatio;
-
-        const w = Math.min(res[0].width, sys.windowWidth || res[0].width);
-        const h = Math.min(res[0].height, 220); 
-
-        canvas.width = w * dpr;
-        canvas.height = h * dpr;
-        ctx.scale(dpr, dpr);
-
-        this.canvasNode = canvas;
-        this.clampCtx = ctx;
-        this._canvasLogicalW = w;
-        this._canvasLogicalH = h;
-
-        this._doDraw(w, h, parsedPts, xLabels, totalSpanSec, parsedMeterPts);
+        this._canvasLogicalW = rect.width;
+        this._canvasLogicalH = Math.min(rect.height, 220);
+        this._paintChart(parsedPts, xLabels, totalSpanSec, parsedMeterPts);
       });
+    },
+
+    _paintChart(parsedPts, xLabels, totalSpanSec, parsedMeterPts) {
+      if (this.activeTab !== 'clamp' || !this._canvasLogicalW || !this._canvasLogicalH) return;
+      if (!this.clampCtx) this.clampCtx = uni.createCanvasContext('antiTheftChart', this);
+      this._doDraw(this._canvasLogicalW, this._canvasLogicalH, parsedPts, xLabels, totalSpanSec, parsedMeterPts);
     },
 
     // ── 核心绘制管线 ──
@@ -1345,8 +1336,8 @@ export default {
       // 3. 绘制 Y 轴文本
       ctx.font = '12px sans-serif';
       ctx.fillStyle = '#666666';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
+      if (typeof ctx.setTextAlign === 'function') ctx.setTextAlign('right'); else ctx.textAlign = 'right';
+      if (typeof ctx.setTextBaseline === 'function') ctx.setTextBaseline('middle'); else ctx.textBaseline = 'middle';
       for (let i = 0; i <= 4; i++) {
         const value = yMin + (i / 4) * yRange;
         const y = topMargin + plotHeight - (value - yMin) / yRange * plotHeight;
@@ -1354,8 +1345,8 @@ export default {
       }
 
       // 4. 绘制 X 轴文本
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
+      if (typeof ctx.setTextAlign === 'function') ctx.setTextAlign('center'); else ctx.textAlign = 'center';
+      if (typeof ctx.setTextBaseline === 'function') ctx.setTextBaseline('top'); else ctx.textBaseline = 'top';
       for (let i = 0; i <= 4; i++) {
         const x = leftMargin + (i / 4) * plotWidth;
         if (xLabels && xLabels[i]) {
@@ -1431,6 +1422,7 @@ export default {
           ctx.stroke();
         }
       }
+      ctx.draw(false);
     },
     // ========== 计量电流抄读 ==========
     // 从持久化存档加载电表列表
@@ -1511,6 +1503,7 @@ export default {
       const done = Object.keys(this._clampReadState).length;
       const fail = Object.values(this._clampReadState).filter(v => v === 'fail').length;
       rtlog('BIZ', `抄读结束 成功${done - fail} 失败${fail}`);
+      console.log('[Clamp] 抄读结束 成功', done - fail, '失败', fail);
       this._clampMeterReading = false;
       this._clampMeterPending53 = null;
       if (done > 0) {
@@ -1573,6 +1566,7 @@ export default {
       if (data.length < 8) { this._finishClampRead(); return; }
       const addrHex = bytesToHexNoSpace(data.slice(0, 6));
       const pType = data[6];
+      console.log('[Clamp] 0x52 回包 addr=', addrHex, 'pType=', pType, 'dataLen=', data.length);
 
       if (pType === 0x02) {
         // === 645 协议: 剥 FE 唤醒码 + 异常检测 + 数据域提取（下沉到 parse645MeterFrame）===
