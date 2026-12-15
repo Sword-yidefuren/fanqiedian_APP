@@ -224,7 +224,7 @@
         <view class="clamp-control-card">
           <view class="clamp-btn-row">
             <button class="clamp-btn" :class="clampRecording ? 'clamp-btn-stop' : 'clamp-btn-start'" @click="toggleClampRecording">
-              {{ clampRecording ? '停止采集' : '开始采集' }}
+              {{ clampRecording ? '停止采集' : (clampDataPoints.length > 0 ? '继续采集' : '开始采集') }}
             </button>
             <button class="clamp-btn clamp-btn-readall" :class="{ 'clamp-btn-reading': _clampMeterReading }" :disabled="clampMeterList.length === 0 || _clampMeterReading" @click="readAllMeters">
               {{ _clampMeterReading ? ('抄读中 ' + clampReadDone + '/' + clampReadTotal) : '全量抄读' }}
@@ -522,6 +522,7 @@ export default {
       // canvas 逻辑尺寸缓存：命中后跳过 boundingClientRect 查询，实现秒开 + 防采集卡顿
       _cachedWidth: null, _cachedHeight: null,
       statusBarHeight: 0,
+      _pageVisible: true,
       // 场景标识：guowang(国网) / nanwang(南网)，由入口卡片 URL 参数 scene 传入
       scene: 'guowang',
     };
@@ -601,6 +602,7 @@ export default {
     this.autoReconnect();
   },
   onShow() {
+    this._pageVisible = true;
     this.checkConnection();
     this.isBtConnected = !!(this.$bluetoothManager && this.$bluetoothManager.getConnectionStatus().isConnected);
     this._loadClampMeterList();
@@ -637,12 +639,8 @@ export default {
           this._canvasLogicalW = 0;
           this._canvasLogicalH = 0;
           this._chartRetryCount = 0;
-          // ★ 中止残留的抄读状态机（全量/单表抄读未完成就切走时），
-          //   否则 0x52/0x53 回包仍走 clamp 分支、60s 超时定时器继续跑，
-          //   且残留状态会让下次进入钳表页时按钮卡在「抄读中」。
-          this._clampMeterReading = false;
-          this._clampMeterPending53 = null;
-          if (this._clampReadTimeout) { clearTimeout(this._clampReadTimeout); this._clampReadTimeout = null; }
+          // 电表抄读任务不随切 Tab 中止：0x52/0x53 回包仍按 _clampMeterReading 走本页处理，
+          // 超时兜底也保留；回到本 Tab 时结果已经写进表格。
         } 
         // ★ 电表侦听（0x22 每5s轮询）只在「抄表配置」Tab 有意义；
         //   切到其他 Tab（钳表页/参数配置）时自动停止，避免侦听帧持续占用蓝牙、
@@ -658,7 +656,9 @@ export default {
       flush: 'pre' 
     } 
   },
-  onHide() { this.stopAllTimers(); },
+  // App 退到后台时不主动停任务：电流采样与电表抄读继续跑，回到前台再补画曲线。
+  // 停止只在用户点「停止采集」或页面卸载时处理。
+  onHide() { this._pageVisible = false; },
   onUnload() {
     this.stopAllTimers();
     if (this._globalBleHandler) uni.$off('GLOBAL_BLE_DATA_RECEIVED', this._globalBleHandler);
@@ -1035,18 +1035,36 @@ export default {
       if (this.clampRecording) {
         this.stopClampRecording();
       } else {
-        this.startClampRecording();
+        this._beginClampRecording();
       }
     },
 
-    // 开始采集: 重置→立即发一次→定时器轮回+RSSI
-    startClampRecording() {
-      this.clampDataPoints = [];
-      this.clampFirstIgnored = false;
-      this.clampCurrentValue = '0.000';
-      this.clampSnapLine = '--'; this.clampMeterValue = '--'; this.clampLossValue = '--'; this.clampLossWarning = false;
-      this.clampMeterDataPoints = []; // <-- 新增
-      console.log('[Clamp] startClampRecording -> reset chart, tab=', this.activeTab, 'points=', this.clampDataPoints.length);
+    // 已有采样点时让用户选「继续」还是「重新开始」，避免一按开始就把原数据覆盖
+    _beginClampRecording() {
+      if (this.clampDataPoints.length === 0) {
+        this.startClampRecording(true);
+        return;
+      }
+      const n = this.clampDataPoints.length;
+      uni.showActionSheet({
+        itemList: ['继续采集（保留 ' + n + ' 个点）', '重新开始（清空已有数据）'],
+        success: (res) => {
+          if (res.tapIndex === 0) this.startClampRecording(false);
+          else if (res.tapIndex === 1) this.startClampRecording(true);
+        }
+      });
+    },
+
+    // 开始采集: reset=true 重开（清旧数据），reset=false 追加到已有曲线
+    startClampRecording(reset = true) {
+      if (reset) {
+        this.clampDataPoints = [];
+        this.clampFirstIgnored = false;
+        this.clampCurrentValue = '0.000';
+        this.clampSnapLine = '--'; this.clampMeterValue = '--'; this.clampLossValue = '--'; this.clampLossWarning = false;
+        this.clampMeterDataPoints = [];
+      }
+      console.log('[Clamp] startClampRecording ->', reset ? 'reset' : 'continue', 'tab=', this.activeTab, 'points=', this.clampDataPoints.length);
       this.drawChart();
       this.startClampRssiTimer();
       this._sendClampCurrent();
@@ -1054,12 +1072,11 @@ export default {
       const periodMs = this.clampPeriod * 1000;
       this.clampTimer = setInterval(() => { this._sendClampCurrent(); }, periodMs);
       this.clampRecording = true;
-      uni.showToast({ title: '开始采集(间隔' + this.clampPeriod + 's)', icon: 'success' });
+      uni.showToast({ title: (reset ? '开始采集' : '继续采集') + '(间隔' + this.clampPeriod + 's)', icon: 'success' });
     },
 
     // 停止采集: 清定时器→弹窗导出选项
-    // showExportPrompt=false 用于页面隐藏/卸载等清理，只停计时器不弹框；
-    // 否则系统文件选择器打开时 App 会进后台 → onHide → 再次弹导出框，形成循环。
+    // showExportPrompt=false 用于页面卸载/异常清理，只停计时器不弹框。
     stopClampRecording(showExportPrompt = true) {
       this.clampRecording = false;
       if (this.clampTimer) { clearInterval(this.clampTimer); this.clampTimer = null; }
@@ -1211,7 +1228,7 @@ export default {
 // ── 主绘制函数 ──
     // ── 主绘制函数 ──
     drawChart(dataPoints) {
-      if (this.activeTab !== 'clamp') return;
+      if (this.activeTab !== 'clamp' || this._pageVisible === false) return;
       const rawPts = Array.isArray(dataPoints) ? dataPoints : (this.clampDataPoints || []);
       const rawMeterPts = this.clampMeterDataPoints || []; // 取出计量点
 
@@ -1261,7 +1278,7 @@ export default {
     // App 端不支持小程序 canvas 2D 节点的 node.getContext()，改用旧版 CanvasContext：
     // 画布尺寸用 SelectorQuery 只取 size，实际绘制在 _doDraw 末尾 ctx.draw() 提交。
     _renderChart(parsedPts, xLabels, totalSpanSec, parsedMeterPts) {
-      if (this.activeTab !== 'clamp') return;
+      if (this.activeTab !== 'clamp' || this._pageVisible === false) return;
       if (this._canvasLogicalW > 0 && this._canvasLogicalH > 0) {
         this._paintChart(parsedPts, xLabels, totalSpanSec, parsedMeterPts);
         return;
@@ -1287,7 +1304,7 @@ export default {
     },
 
     _paintChart(parsedPts, xLabels, totalSpanSec, parsedMeterPts) {
-      if (this.activeTab !== 'clamp' || !this._canvasLogicalW || !this._canvasLogicalH) return;
+      if (this.activeTab !== 'clamp' || this._pageVisible === false || !this._canvasLogicalW || !this._canvasLogicalH) return;
       if (!this.clampCtx) this.clampCtx = uni.createCanvasContext('antiTheftChart', this);
       this._doDraw(this._canvasLogicalW, this._canvasLogicalH, parsedPts, xLabels, totalSpanSec, parsedMeterPts);
     },

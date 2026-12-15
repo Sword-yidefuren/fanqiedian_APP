@@ -77,6 +77,14 @@ assert.doesNotMatch(page, /type="2d"|canvas\.getContext\(/);
 // 页面隐藏/卸载时停止采集不能弹导出框；手动停止才允许弹
 assert.match(page, /stopClampRecording\(showExportPrompt = true\)/);
 assert.match(page, /stopAllTimers\(\)\s*\{[^}]*stopClampRecording\(false\)/);
+// 停止后可选择继续采集（追加）或重新开始（清空），不再一按开始就覆盖旧数据
+assert.match(page, /startClampRecording\(reset = true\)/);
+assert.match(page, /uni\.showActionSheet\(/);
+assert.match(page, /继续采集（保留/);
+// App 退后台不再主动停任务
+assert.doesNotMatch(page, /onHide\(\)\s*\{\s*this\.stopAllTimers\(\)/);
+assert.match(page, /onHide\(\)\s*\{\s*this\._pageVisible = false;\s*\}/);
+assert.match(page, /_pageVisible === false/);
 assert.match(read('main.js'), /new BluetoothManager\('antiTheft'\)/);
 assert.match(read('main.js'), /uni\.\$antiTheftBM = antiTheftBM/);
 for (const f of [

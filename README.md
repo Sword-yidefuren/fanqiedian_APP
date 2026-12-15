@@ -59,6 +59,13 @@ node scripts/check-vue3-apis.js
 - `scripts/check-vue3-apis.js`：Vue3 不支持的 API 静态检查（本页仍有 `this.$set` 提示，uni-app 有 polyfill，不阻塞）。
 - 已用 HBuilderX 5.38 自带 `uniapp-cli-vite` 做过一次 `build -p app` 本地编译验证，通过。
 
+## 任务生命周期约定
+
+- 电流采样与电表抄读是长任务：App 退到后台时**不主动停止**（`onHide` 只设 `_pageVisible=false`，暂停画图，逻辑继续；回前台补画）。
+- 只有用户点「停止采集」、页面卸载（`onUnload`）才停计时器；不要在 `onHide` 里调 `stopAllTimers()`。
+- 停止后保留采样点，主按钮显示「继续采集」，点击可选「继续采集（追加）」或「重新开始（清空）」。
+- 切 Tab 不中止钳表抄读任务；回到该 Tab 时结果已在表格里。
+
 ## 构建
 
 1. HBuilderX 打开本目录
