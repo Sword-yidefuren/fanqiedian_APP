@@ -51,10 +51,12 @@ api/bluetooth-scanner.js           App 专属：扫码连接固定反窃电引�
 ```powershell
 node tests/app-offline.mjs
 node tests/app-anti-theft.mjs
+node scripts/check-vue3-apis.js
 ```
 
 - `app-offline.mjs`：SAF 文件选择/保存模拟、节点导入、日志导出、页面依赖扫描（禁止 `wx.*`、微信云调用）。
 - `app-anti-theft.mjs`：0x22 / 0x2A 搜表回包与 0x31 网络信息解析回归（国网分支）。
+- `scripts/check-vue3-apis.js`：Vue3 不支持的 API 静态检查（本页仍有 `this.$set` 提示，uni-app 有 polyfill，不阻塞）。
 
 ## 构建
 
