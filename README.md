@@ -62,13 +62,13 @@ node scripts/check-vue3-apis.js
 ## 构建
 
 1. HBuilderX 打开本目录
-2. manifest.json → 基础配置 → 重新获取 appid（当前为空，必须换成本账号下的 appid，否则云打包会被拒）
+2. manifest.json → 基础配置 → appid 已获取为 `__UNI__1988E41`（2026-12-15）；换账号或迁移时须在 HBuilderX 重新获取，不要复用掌机的 `__UNI__5E51999`
 3. 运行 → 运行到手机或模拟器 → Android
 4. 真机验收按 `tests/Android离线验收.md`
 5. 发版：发行 → 原生 App 云打包
 
 ## 已知待办
 
-- [ ] manifest.json 的 appid 为空，首次云打包前须在 HBuilderX 重新获取
+- [x] appid 已获取：`__UNI__1988E41`
 - [ ] 云打包产物真机验收（见 `tests/Android离线验收.md`）
 - [ ] 鸿蒙 NEXT：先做 30 分钟 BLE 冒烟，通过后再接
