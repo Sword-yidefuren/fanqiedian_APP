@@ -16,13 +16,18 @@ Get-ChildItem (Join-Path $Source 'api') -Force | Where-Object { $_.Name -notin @
 
 # 反窃电页面在 App 端有专属改造（去入口返回键、wx.*→uni.*、鉴权混入换 app-mixin），
 # 不随同步覆盖；本仓库只有这一个页面，因此不整目录复制小程序的 pages。
-Copy-Item "$Source\components\nav-back" (Join-Path $dst 'components\nav-back') -Recurse -Force
+# 目标目录已存在时，Copy-Item 直接拷目录会多套一层（nav-back\nav-back），所以拷内容
+$navDir = Join-Path $dst 'components\nav-back'
+if (-not (Test-Path $navDir)) { New-Item -ItemType Directory -Path $navDir -Force | Out-Null }
+Copy-Item "$Source\components\nav-back\*" $navDir -Recurse -Force
 foreach ($f in @('ble-settings.vue','ble-status-chip.vue')) {
     Copy-Item "$Source\components\$f" (Join-Path $dst 'components') -Force
 }
 # logo.png 是 App 专属图标（1024），不能被小程序 200×200 的旧图覆盖
 Get-ChildItem (Join-Path $Source 'static') -Force | Where-Object { $_.Name -ne 'logo.png' } |
     Copy-Item -Destination (Join-Path $dst 'static') -Recurse -Force
-Copy-Item "$Source\uni_modules\uni-icons" (Join-Path $dst 'uni_modules\uni-icons') -Recurse -Force
+$iconsDir = Join-Path $dst 'uni_modules\uni-icons'
+if (-not (Test-Path $iconsDir)) { New-Item -ItemType Directory -Path $iconsDir -Force | Out-Null }
+Copy-Item "$Source\uni_modules\uni-icons\*" $iconsDir -Recurse -Force
 
 Write-Output "同步完成。请 git diff 检查后提交。"
